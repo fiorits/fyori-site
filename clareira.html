@@ -9,7 +9,7 @@
     <title>Fyori</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Special+Elite&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Special+Elite&family=VT323&display=swap">
     <style>
         @property --r { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 
@@ -301,6 +301,40 @@
         @keyframes fumo { from { transform: translateY(0); } to { transform: translateY(-50%); } }
         @keyframes sopro { from { transform: skewX(-6deg); } to { transform: skewX(7deg); } }
 
+        /* Cenas além da clareira: fita VHS em baixa resolução */
+        .fita {
+            position: fixed; inset: 0; z-index: 5;
+            background: #000; overflow: hidden;
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.35s steps(3);
+        }
+        .fita.on { opacity: 1; pointer-events: auto; }
+        .fita canvas {
+            position: absolute; left: 50%; top: 50%;
+            translate: -50% -50%;
+            width: max(100vw, 100dvh * 16 / 9);
+            height: max(100dvh, 100vw * 9 / 16);
+            image-rendering: pixelated;
+        }
+        .fita .osd {
+            position: absolute; inset: 0; pointer-events: none;
+            font-family: 'VT323', 'Courier New', monospace;
+            font-size: clamp(16px, 2vw, 30px);
+            letter-spacing: 2px;
+            color: #eadcff;
+            text-shadow: -1.5px 0 rgba(255, 60, 170, 0.55), 1.5px 0 rgba(90, 190, 255, 0.45), 0 0 6px rgba(200, 150, 255, 0.4);
+            opacity: 0;
+            transition: opacity 0.2s steps(2);
+        }
+        .fita.com-cena .osd { opacity: 0.85; }
+        .osd span { position: absolute; }
+        .osd .play { top: 5vh; left: 5vw; }
+        .osd .canal { top: 5vh; right: 5vw; }
+        .osd .rotulo { bottom: 5vh; left: 5vw; }
+        .osd .tempo { bottom: 5vh; right: 5vw; }
+        .fita .seta.voltar { left: 50%; top: auto; bottom: 5vh; translate: -50% 0; }
+        .seta.voltar svg { --dx: 0px; --dy: 4px; }
+
         /* Camadas de "tela antiga" por cima de tudo: bordas borradas, sujeira, linhas e vinheta */
         .tela {
             position: fixed;
@@ -385,7 +419,7 @@
         /* ---------- som de máquina de escrever (sintetizado, sem arquivo) ---------- */
         const som = (() => {
             const AC = window.AudioContext || window.webkitAudioContext;
-            if (!AC) return { tecla() {}, retorno() {}, blip() {}, ativo: () => false, acordar: () => Promise.resolve(), ctx: null };
+            if (!AC) return { tecla() {}, retorno() {}, blip() {}, estatica() {}, ativo: () => false, acordar: () => Promise.resolve(), ctx: null };
             const ctx = new AC();
             const mestre = ctx.createGain();
             mestre.gain.value = 0.3;
@@ -416,6 +450,20 @@
             return {
                 ctx,
                 ativo,
+                estatica(dur) {
+                    // chiado de troca de canal
+                    if (!ativo()) return;
+                    const t = ctx.currentTime;
+                    const src = ctx.createBufferSource(); src.buffer = ruido; src.loop = true;
+                    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 900;
+                    const gg = ctx.createGain();
+                    gg.gain.setValueAtTime(0.0001, t);
+                    gg.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
+                    gg.gain.setValueAtTime(0.35, t + Math.max(0.05, dur - 0.12));
+                    gg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+                    src.connect(f).connect(gg).connect(mestre);
+                    src.start(t); src.stop(t + dur + 0.05);
+                },
                 blip() {
                     // "clique" retrô de menu (onda quadrada curta, dois tons)
                     if (!ativo()) return;
@@ -703,7 +751,7 @@
         // Por enquanto não levam a lugar nenhum; "destino" fica para as próximas etapas.
         const SETAS = [
             { x: 5.8,  y: 43.1, lado: 'esq', forma: 'esquerda', destino: 1 },
-            { x: 43.0, y: 47.3, lado: 'no',  forma: 'noroeste', destino: 2 },
+            { x: 39.7, y: 44.0, lado: 'no',  forma: 'noroeste', destino: 2 },
             { x: 84.1, y: 44.8, lado: 'dir', forma: 'esquerda', destino: 3 }
         ];
         // Triângulos de point-and-click em pixel art (1 = cor clara, 2 = sombra)
@@ -734,6 +782,16 @@
             '22.......',
             '2........'
         ];
+        // Triângulo para baixo (voltar), mesmo tamanho de pixel
+        const BAIXO = [
+            '1111111222222',
+            '.11111122222.',
+            '..111112222..',
+            '...1111222...',
+            '....11122....',
+            '.....112.....',
+            '......1......'
+        ];
         const FORMAS = { esquerda: ESQUERDA, noroeste: NOROESTE };
         function svgDe(mapa) {
             let rects = '';
@@ -758,7 +816,7 @@
                 b.innerHTML = svgDe(mapa);
                 b.addEventListener('click', () => {
                     som.blip();
-                    // (em breve) cada seta leva a uma nova cena
+                    cenas.abrir(s.destino);
                 });
                 tremor.appendChild(b);
             });
@@ -864,6 +922,385 @@
             document.body.appendChild(t);
             requestAnimationFrame(() => requestAnimationFrame(() => t.classList.add('on')));
         }
+
+        /* ---------- cenas além da clareira ----------
+           Desenhadas na hora, em baixa resolução (400x225), a 30 quadros por segundo,
+           com pontilhado, chiado e faixa de "tracking" como uma fita VHS velha. */
+        const cenas = (() => {
+            const W = 400, H = 225, FPS = 30;
+            const CENAS = {
+                1: { canal: 'CH 01', rotulo: 'NÉVOA' },
+                2: { canal: 'CH 02', rotulo: 'CABANA' },
+                3: { canal: 'CH 03', rotulo: 'MAR DO LEVIATÃ' }
+            };
+            let raiz = null, tela, g, el = {}, voltarBtn;
+            let atual = null, estaticaAte = 0, depois = null, inicio = 0, ultimo = 0, rodando = false;
+            let mx = 0.5, my = 0.5;
+            const dados = {};
+            document.addEventListener('mousemove', (e) => { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && atual) voltar(); });
+
+            const rng = (seed) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
+            const suave = (t) => t * t * (3 - 2 * t);
+            const par = (k) => -(mx - 0.5) * k;   // paralaxe: camadas da frente andam mais
+
+            // Ruído de "nuvem" que se repete sem emenda (para névoa, nuvens e neblina)
+            function ruido(w, h, cel, seed) {
+                const r = rng(seed), gw = w / cel, gh = h / cel;
+                const grade = Array.from({ length: gw * gh }, r);
+                const v = (i, j) => grade[(j % gh) * gw + (i % gw)];
+                const out = new Float32Array(w * h);
+                for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                    const gx = x / cel, gy = y / cel, x0 = Math.floor(gx), y0 = Math.floor(gy);
+                    const fx = suave(gx - x0), fy = suave(gy - y0);
+                    const a = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * fx;
+                    const b = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * fx;
+                    out[y * w + x] = a + (b - a) * fy;
+                }
+                return out;
+            }
+            function textura(seed, [r, gg, b], densidade) {
+                const w = 256, h = 128;
+                const n1 = ruido(w, h, 64, seed), n2 = ruido(w, h, 32, seed + 1), n3 = ruido(w, h, 16, seed + 2);
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const cx = c.getContext('2d'), img = cx.createImageData(w, h);
+                for (let i = 0; i < w * h; i++) {
+                    const n = n1[i] * 0.55 + n2[i] * 0.3 + n3[i] * 0.15;
+                    const a = Math.max(0, Math.min(1, (n - (1 - densidade)) * 2.4));
+                    img.data[i * 4] = r; img.data[i * 4 + 1] = gg; img.data[i * 4 + 2] = b; img.data[i * 4 + 3] = a * 255;
+                }
+                cx.putImageData(img, 0, 0);
+                return c;
+            }
+            // Faixa de névoa que atravessa a tela e se repete
+            function nevoa(tex, y, h, vel, t, alfa, k = 0) {
+                const tw = tex.width * (h / tex.height);
+                const desl = ((t * vel - par(k)) % tw + tw) % tw;
+                g.globalAlpha = alfa;
+                for (let x = -desl; x < W; x += tw) g.drawImage(tex, x, y, tw + 1, h);
+                g.globalAlpha = 1;
+            }
+            function ceu(paradas) {
+                const gr = g.createLinearGradient(0, 0, 0, H);
+                paradas.forEach(([p, c]) => gr.addColorStop(p, c));
+                g.fillStyle = gr; g.fillRect(0, 0, W, H);
+            }
+            function poligono(pts, cor) {
+                g.fillStyle = cor; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+                for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+                g.closePath(); g.fill();
+            }
+            function pinheiro(x, base, h, w, cor) {
+                for (let k = 0; k < 3; k++) {
+                    const topo = base - h + k * h * 0.24, fundo = base - h * (0.5 - k * 0.22), lw = w * (0.45 + k * 0.28);
+                    poligono([[x, topo], [x - lw / 2, fundo], [x + lw / 2, fundo]], cor);
+                }
+                g.fillStyle = cor; g.fillRect(x - 1, base - h * 0.08, 3, h * 0.08 + 1);
+            }
+
+            /* --- 1. floresta enevoada --- */
+            function preparar1() {
+                const r = rng(11), camadas = [];
+                [16, 12, 8, 5].forEach((n, d) => {
+                    const arv = [];
+                    for (let i = 0; i < n; i++) arv.push({ x: (i + r() * 0.8) / n * (W + 60) - 30, w: [3, 6, 11, 24][d] * (0.7 + r() * 0.6), galho: r(), gy: 30 + r() * 70 });
+                    camadas.push(arv);
+                });
+                dados[1] = { camadas, tex: [textura(3, [118, 96, 158], 0.62), textura(9, [150, 124, 192], 0.56)] };
+            }
+            function desenhar1(t) {
+                const { camadas, tex } = dados[1];
+                ceu([[0, '#05030b'], [0.42, '#170e2c'], [0.66, '#2b1c48'], [0.82, '#140c24'], [1, '#07040e']]);
+                const cores = ['#291c40', '#1a112e', '#0e0919', '#040209'], chao = [152, 168, 195, H + 5], k = [3, 7, 13, 24];
+                camadas.forEach((arv, d) => {
+                    g.fillStyle = cores[d];
+                    arv.forEach((a) => {
+                        const x = Math.round(a.x + par(k[d]));
+                        g.fillRect(x, 0, Math.max(1, Math.round(a.w)), chao[d]);
+                        if (a.galho > 0.45) {   // galho torto
+                            const dir = a.galho > 0.72 ? 1 : -1, esp = Math.max(1, Math.round(a.w / 6));
+                            for (let i = 0; i < a.w * 1.6; i++) g.fillRect(dir > 0 ? x + a.w + i : x - i, Math.round(a.gy - i * 0.55), esp, esp);
+                        }
+                    });
+                    if (d === 1) {   // chão escurecendo aos poucos, sem linha reta
+                        const ch = g.createLinearGradient(0, 140, 0, H);
+                        ch.addColorStop(0, 'rgba(8, 5, 16, 0)'); ch.addColorStop(0.35, 'rgba(8, 5, 16, 0.85)'); ch.addColorStop(1, '#06030c');
+                        g.fillStyle = ch; g.fillRect(0, 140, W, H - 140);
+                    }
+                    if (d < 3) nevoa(tex[d % 2], 62 + d * 26, 96, [3, 6, 10][d], t, [0.6, 0.48, 0.36][d], k[d] + 2);
+                    if (d === 0) {   // dois pontos claros que às vezes aparecem lá no fundo... e piscam
+                        const c = t % 23;
+                        if (c > 14 && c < 18 && !(c > 15.6 && c < 15.75)) {
+                            g.fillStyle = 'rgba(236, 222, 255, 0.8)';
+                            const ex = Math.round(262 + par(4)), ey = 116;
+                            g.fillRect(ex, ey, 1, 1); g.fillRect(ex + 3, ey, 1, 1);
+                        }
+                    }
+                });
+                nevoa(tex[0], 150, 90, 15, t, 0.55, 30);
+            }
+
+            /* --- 2. silhueta da cabana --- */
+            function preparar2() {
+                const r = rng(21);
+                const fileira = (n, base, alt, larg, filtro) => Array.from({ length: n }, (_, i) => ({ x: (i + r() * 0.7) / n * (W + 40) - 20, h: alt * (0.7 + r() * 0.6), w: larg * (0.8 + r() * 0.4), base })).filter(filtro || (() => true));
+                dados[2] = {
+                    estrelas: Array.from({ length: 70 }, () => [r() * W, r() * 105, r() * 20]),
+                    longe: fileira(30, 152, 34, 15),
+                    perto: fileira(7, H + 8, 170, 70, (p) => p.x < 110 || p.x > 300),
+                    tex: textura(31, [112, 92, 152], 0.58),
+                    nuvem: textura(44, [52, 40, 80], 0.52)
+                };
+            }
+            function desenhar2(t) {
+                const d = dados[2];
+                ceu([[0, '#03020a'], [0.48, '#100a22'], [0.66, '#1f1436'], [0.68, '#0a0613'], [1, '#06040c']]);
+                d.estrelas.forEach(([x, y, f]) => {
+                    g.fillStyle = `rgba(222, 212, 255, ${0.25 + 0.45 * Math.abs(Math.sin(t * 1.1 + f))})`;
+                    g.fillRect(Math.round(x + par(2)), Math.round(y), 1, 1);
+                });
+                g.fillStyle = 'rgba(206, 192, 238, 0.5)';   // lua apagada atrás das nuvens
+                g.beginPath(); g.arc(318 + par(2), 42, 11, 0, Math.PI * 2); g.fill();
+                nevoa(d.nuvem, 18, 64, 3, t, 0.85, 3);
+                d.longe.forEach((p) => pinheiro(p.x + par(5), p.base, p.h, p.w, '#130b22'));
+                g.fillStyle = '#090510'; g.fillRect(0, 150, W, H - 150);
+                const cx = 200 + par(9);
+                poligono([[cx - 26, H], [cx + 26, H], [cx + 5, 166], [cx - 5, 166]], '#160e24');   // trilha
+                // cabana
+                const c = '#020105';
+                g.fillStyle = c;
+                g.fillRect(cx - 30, 137, 60, 29);
+                poligono([[cx - 38, 140], [cx, 114], [cx + 38, 140]], c);
+                g.fillRect(cx + 15, 113, 7, 18);
+                // janela: luz amarelada tremendo; de vez em quando algo passa na frente
+                const passa = (t % 19) > 11.6 && (t % 19) < 12.5;
+                const luz = passa ? 0.06 : 0.55 + 0.25 * Math.sin(t * 7.3) * Math.sin(t * 2.1) + Math.random() * 0.12;
+                const brilho = g.createRadialGradient(cx - 14, 149, 0, cx - 14, 149, 26);
+                brilho.addColorStop(0, `rgba(255, 186, 120, ${luz * 0.35})`); brilho.addColorStop(1, 'rgba(255, 186, 120, 0)');
+                g.fillStyle = brilho; g.fillRect(cx - 44, 120, 60, 60);
+                g.fillStyle = `rgba(255, 198, 128, ${luz})`; g.fillRect(cx - 18, 145, 9, 8);
+                g.fillStyle = c; g.fillRect(cx - 14, 145, 1, 8); g.fillRect(cx - 18, 148, 9, 1);
+                g.fillRect(cx + 6, 147, 9, 19);   // porta
+                nevoa(d.tex, 138, 70, 7, t, 0.6, 12);
+                d.perto.forEach((p) => pinheiro(p.x + par(26), p.base, p.h, p.w, '#020104'));
+                nevoa(d.tex, 168, 80, 13, t + 30, 0.45, 30);
+            }
+
+            /* --- 3. farol macabro e o mar --- */
+            const HZ = 128;
+            function preparar3() {
+                const r = rng(51);
+                dados[3] = {
+                    nuvem: textura(57, [66, 52, 98], 0.56),
+                    neblina: textura(63, [120, 100, 160], 0.5),
+                    estrelas: Array.from({ length: 30 }, () => [r() * W, r() * 70, r() * 20])
+                };
+            }
+            function desenhar3(t) {
+                const d = dados[3];
+                ceu([[0, '#030208'], [0.38, '#0c0820'], [0.565, '#241840'], [0.57, '#0a0716'], [1, '#04030a']]);
+                d.estrelas.forEach(([x, y, f]) => {
+                    g.fillStyle = `rgba(222, 212, 255, ${0.2 + 0.35 * Math.abs(Math.sin(t * 0.9 + f))})`;
+                    g.fillRect(Math.round(x + par(2)), Math.round(y), 1, 1);
+                });
+                nevoa(d.nuvem, -6, 86, 5, t, 0.95, 3);
+                nevoa(d.nuvem, 34, 70, 9, t + 40, 0.6, 5);
+                const fx = 292 + par(14);
+                const a = t * 0.8, co = Math.cos(a), si = Math.sin(a), dir = co >= 0 ? 1 : -1;
+                const ofusca = si > 0 ? Math.max(0, 1 - Math.abs(co) * 2.5) : 0;   // quando o feixe aponta para nós
+                d.ofusca = ofusca; d.fx = fx;
+                const agua = g.getImageData(0, HZ + 1, W, H - HZ - 1);
+                mar(agua.data, t);
+                g.putImageData(agua, 0, HZ + 1);
+                // algo enorme rompe a superfície lá longe, devagar, e afunda de novo
+                const ciclo = t % 27;
+                if (ciclo > 13 && ciclo < 23) {
+                    const f = Math.sin((ciclo - 13) / 10 * Math.PI), lx = 112 + par(6);
+                    g.fillStyle = '#020106';
+                    g.beginPath(); g.ellipse(lx, HZ + 3, 26, 8 * f, 0, Math.PI, 0); g.fill();
+                    poligono([[lx + 6, HZ + 2 - 6 * f], [lx + 11, HZ - 9 * f], [lx + 13, HZ + 2 - 6 * f]], '#020106');
+                }
+                // rochas e farol
+                poligono([[fx - 62, H], [fx - 52, 182], [fx - 34, 170], [fx, 167], [fx + 40, 172], [fx + 58, 188], [fx + 78, H]], '#050309');
+                poligono([[fx - 12, 168], [fx - 7, 84], [fx + 7, 84], [fx + 12, 168]], '#0d0712');
+                for (let k = 0; k < 4; k++) {   // faixas cor de sangue seco
+                    const y1 = 96 + k * 19, y2 = y1 + 9, w1 = 7 + (y1 - 84) / 84 * 5, w2 = 7 + (y2 - 84) / 84 * 5;
+                    poligono([[fx - w1, y1], [fx + w1, y1], [fx + w2, y2], [fx - w2, y2]], '#3a1424');
+                }
+                g.fillStyle = '#0b0610'; g.fillRect(fx - 11, 80, 22, 4); g.fillRect(fx - 7, 64, 14, 2);
+                poligono([[fx - 8, 64], [fx, 55], [fx + 8, 64]], '#0b0610');
+                g.fillStyle = 'rgba(255, 238, 176, 0.95)'; g.fillRect(fx - 5, 66, 10, 14);
+                g.fillStyle = '#0b0610'; g.fillRect(fx - 1, 66, 2, 14);
+                // feixe girando
+                const forca = (si > 0 ? 1 : 0.35) * Math.min(1, Math.abs(co) * 1.6), L = 430 * Math.abs(co), ab = 7 + Math.abs(co) * 16;
+                g.globalCompositeOperation = 'lighter';
+                const fe = g.createLinearGradient(fx, 0, fx + dir * L, 0);
+                fe.addColorStop(0, `rgba(255, 236, 170, ${0.32 * forca})`); fe.addColorStop(1, 'rgba(255, 236, 170, 0)');
+                poligono([[fx, 71], [fx + dir * L, 71 - ab], [fx + dir * L, 71 + ab]], fe);
+                if (ofusca > 0) {
+                    const o = g.createRadialGradient(fx, 71, 0, fx, 71, 60);
+                    o.addColorStop(0, `rgba(255, 240, 190, ${0.7 * ofusca})`); o.addColorStop(1, 'rgba(255, 240, 190, 0)');
+                    g.fillStyle = o; g.fillRect(fx - 60, 11, 120, 120);
+                }
+                g.globalCompositeOperation = 'source-over';
+                nevoa(d.neblina, 112, 44, 6, t, 0.4, 8);
+            }
+            // Ondas do mar desenhadas direto nos pixels (bem mais leve que milhares de retângulos)
+            function mar(px, t) {   // px começa na linha logo abaixo do horizonte
+                const d = dados[3];
+                for (let y = HZ + 1; y < H; y++) {
+                    const prof = (y - HZ) / (H - HZ), lim = 1.3 - prof * 0.35, f1 = 0.1 - prof * 0.07;
+                    for (let x = 0; x < W; x++) {
+                        const v = Math.sin(x * f1 + t * (0.9 + prof) + y * 0.71) + Math.sin(x * 0.029 - t * 0.55 + y * 0.23);
+                        const i = ((y - HZ - 1) * W + x) * 4;
+                        if (v > lim) { px[i] += 34 + prof * 30; px[i + 1] += 26 + prof * 22; px[i + 2] += 62 + prof * 40; }
+                        const dx = Math.abs(x - d.fx);   // reflexo do farol na água
+                        if (d.ofusca > 0 && dx < 3 + prof * 10 && v > lim - 0.9) { px[i] += 120 * d.ofusca; px[i + 1] += 105 * d.ofusca; px[i + 2] += 70 * d.ofusca; }
+                    }
+                }
+            }
+
+            const DESENHO = { 1: desenhar1, 2: desenhar2, 3: desenhar3 };
+            const PREPARO = { 1: preparar1, 2: preparar2, 3: preparar3 };
+            const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+            // Pontilhado + chiado + faixa de tracking + linhas que escorregam
+            function fita(t) {
+                const img = g.getImageData(0, 0, W, H), px = img.data;
+                const faixa = ((t * 16) % (H + 50)) - 25;
+                const linha = new Uint8ClampedArray(W * 4);
+                for (let y = 0; y < H; y++) {
+                    let desloca = 0;
+                    if (Math.abs(y - faixa) < 4) desloca = 2 + ((Math.random() * 3) | 0);
+                    else if (Math.random() < 0.004) desloca = ((Math.random() * 7) | 0) - 3;
+                    const base = y * W * 4;
+                    if (desloca) {
+                        linha.set(px.subarray(base, base + W * 4));
+                        for (let x = 0; x < W; x++) {
+                            const o = ((x - desloca + W) % W) * 4, i = base + x * 4;
+                            px[i] = linha[o]; px[i + 1] = linha[o + 1]; px[i + 2] = linha[o + 2];
+                        }
+                    }
+                    const claro = Math.abs(y - faixa) < 4 ? 18 : 0;
+                    for (let x = 0; x < W; x++) {
+                        const i = base + x * 4, n = (Math.random() - 0.5) * 16 + claro, b = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 10;
+                        for (let k = 0; k < 3; k++) px[i + k] = Math.round((px[i + k] + n + b) / 8) * 8;
+                    }
+                }
+                g.putImageData(img, 0, 0);
+            }
+            // Tela de chiado (troca de canal)
+            function chiado() {
+                const img = g.createImageData(W, H), px = img.data;
+                const barra = (Math.random() * H) | 0;
+                for (let y = 0; y < H; y++) {
+                    const extra = Math.abs(y - barra) < 10 ? 60 : 0;
+                    for (let x = 0; x < W; x++) {
+                        const v = Math.random() * 150 + extra, i = (y * W + x) * 4;
+                        px[i] = v * 0.85; px[i + 1] = v * 0.75; px[i + 2] = v; px[i + 3] = 255;
+                    }
+                }
+                g.putImageData(img, 0, 0);
+            }
+
+            function montar() {
+                raiz = document.createElement('div');
+                raiz.className = 'fita';
+                raiz.innerHTML = '<canvas width="' + W + '" height="' + H + '" aria-hidden="true"></canvas>'
+                    + '<div class="osd" aria-hidden="true"><span class="play">▶ PLAY</span><span class="canal"></span><span class="rotulo"></span><span class="tempo"></span></div>';
+                tela = raiz.querySelector('canvas');
+                g = tela.getContext('2d', { willReadFrequently: true });
+                ['canal', 'rotulo', 'tempo'].forEach((k) => (el[k] = raiz.querySelector('.' + k)));
+                voltarBtn = document.createElement('button');
+                voltarBtn.type = 'button';
+                voltarBtn.className = 'seta voltar';
+                voltarBtn.setAttribute('aria-label', 'voltar para a clareira');
+                voltarBtn.style.setProperty('--cols', BAIXO[0].length);
+                voltarBtn.style.aspectRatio = `${BAIXO[0].length} / ${BAIXO.length}`;
+                voltarBtn.innerHTML = svgDe(BAIXO);
+                voltarBtn.addEventListener('click', () => { som.blip(); voltar(); });
+                raiz.appendChild(voltarBtn);
+                document.body.appendChild(raiz);
+            }
+
+            function quadro(agora) {
+                if (!rodando) return;
+                requestAnimationFrame(quadro);
+                if (agora - ultimo < 1000 / FPS - 2) return;
+                ultimo = agora;
+                if (agora < estaticaAte) { chiado(); return; }
+                if (depois) { const f = depois; depois = null; f(); if (!rodando) return; }
+                if (!atual) return;
+                const t = (agora - inicio) / 1000;
+                DESENHO[atual](t);
+                fita(t);
+                const s = Math.floor(t);
+                el.tempo.textContent = `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+            }
+
+            function abrir(n) {
+                if (!raiz) montar();
+                if (!dados[n]) PREPARO[n]();
+                const agora = performance.now();
+                estaticaAte = agora + (reduz ? 120 : 650);
+                som.estatica(reduz ? 0.15 : 0.65);
+                raiz.classList.remove('com-cena');
+                voltarBtn.classList.remove('perto');
+                raiz.classList.add('on');
+                depois = () => {
+                    atual = n;
+                    inicio = performance.now();
+                    el.canal.textContent = CENAS[n].canal;
+                    el.rotulo.textContent = CENAS[n].rotulo;
+                    raiz.classList.add('com-cena');
+                    setTimeout(() => voltarBtn.classList.add('perto'), 600);
+                    somDoMar(n === 3);
+                };
+                if (!rodando) { rodando = true; requestAnimationFrame(quadro); }
+            }
+
+            function voltar() {
+                if (!raiz || !atual) return;
+                atual = null;
+                estaticaAte = performance.now() + (reduz ? 80 : 420);
+                som.estatica(reduz ? 0.1 : 0.42);
+                raiz.classList.remove('com-cena');
+                voltarBtn.classList.remove('perto');
+                somDoMar(false);
+                depois = () => {
+                    raiz.classList.remove('on');
+                    setTimeout(() => { if (!atual) rodando = false; }, 400);
+                };
+            }
+
+            // Mar: ruído grave que vai e volta como ondas (só na cena do farol)
+            let somMar = null;
+            function somDoMar(ligar) {
+                const ctx = som.ctx;
+                if (!ctx) return;
+                if (ligar && !somMar) {
+                    const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+                    let u = 0;
+                    for (let i = 0; i < len; i++) { u = (u + 0.03 * (Math.random() * 2 - 1)) / 1.03; d[i] = u * 3; }
+                    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+                    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520;
+                    const vol = ctx.createGain(); vol.gain.setValueAtTime(0.0001, ctx.currentTime);
+                    vol.gain.linearRampToValueAtTime(0.07, ctx.currentTime + 2.5);
+                    const lfo = ctx.createOscillator(), prof = ctx.createGain();
+                    lfo.frequency.value = 0.11; prof.gain.value = 0.05;
+                    lfo.connect(prof).connect(vol.gain); lfo.start();
+                    src.connect(lp).connect(vol).connect(ctx.destination); src.start();
+                    somMar = { src, vol, lfo };
+                } else if (!ligar && somMar) {
+                    const m = somMar; somMar = null;
+                    m.vol.gain.cancelScheduledValues(ctx.currentTime);
+                    m.vol.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+                    setTimeout(() => { m.src.stop(); m.lfo.stop(); }, 1800);
+                }
+            }
+
+            return { abrir, voltar };
+        })();
 
         function revelar(src) {
             const video = /\.(mp4|webm)$/i.test(src);
