@@ -156,7 +156,10 @@
             translate: 0 -50%;
             width: max(100vw, 100dvh * var(--ar));
             height: max(100dvh, 100vw / var(--ar));
-            transform: scale(1.015);   /* margem mínima para o tremor não mostrar as bordas */
+            /* --zoom dá margem para o tremor e para a câmera andar sem mostrar as bordas;
+               --cx/--cy são o deslocamento da câmera, atualizado pelo mouse */
+            --zoom: 1.015;
+            transform: translate(var(--cx, 0px), var(--cy, 0px)) scale(var(--zoom));
         }
         .tremor {
             position: absolute;
@@ -202,10 +205,13 @@
             background: none;
             cursor: pointer;
             opacity: 0;
-            transition: opacity 2.4s ease;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
             -webkit-tap-highlight-color: transparent;
         }
-        .cena.setas .seta { opacity: 0.88; }
+        /* Só aparecem quando o mouse se aproxima (no celular, ficam sempre visíveis) */
+        .seta.perto { opacity: 0.9; pointer-events: auto; }
+        .seta.perto svg { animation: vai 1.2s steps(2, jump-none) infinite, surge 0.45s steps(1) both; }
         .seta::before { content: ""; position: absolute; inset: -60%; } /* área de clique maior */
         .seta svg {
             display: block;
@@ -224,9 +230,18 @@
         .seta.esq svg { --dx: -4px; --dy: 0px; }
         .seta.dir svg { --dx: 4px; --dy: 0px; }
         .seta.no svg  { --dx: -4px; --dy: -3px; }   /* desenhada já na diagonal, sem girar (pixel art girado fica serrilhado) */
-        .seta:hover svg, .seta:focus-visible svg { scale: 1.16; animation-duration: 0.6s; }
+        .seta.perto:hover svg, .seta.perto:focus-visible svg { scale: 1.16; animation-duration: 0.6s, 0.45s; }
         .seta:focus-visible { outline: none; }
         .seta:active svg { scale: 0.92; }
+        /* Entrada estilo PS1: o triângulo "monta" do centro para fora, em degraus, piscando */
+        @keyframes surge {
+            0%   { opacity: 0;   clip-path: inset(50% 50%); }
+            18%  { opacity: 1;   clip-path: inset(36% 36%); }
+            36%  { opacity: 0.4; clip-path: inset(20% 20%); }
+            54%  { opacity: 1;   clip-path: inset(8% 8%); }
+            72%  { opacity: 0.7; clip-path: inset(0); }
+            100% { opacity: 1;   clip-path: none; }
+        }
         @keyframes vai { from { translate: 0 0; } to { translate: var(--dx) var(--dy); } }
 
         /* Névoa lilás em faixas, atravessando a clareira devagar (só transform: leve para a placa de vídeo) */
@@ -315,7 +330,7 @@
         @media (prefers-reduced-motion: reduce) {
             .nevoa, .halo { animation: none; }
             .cena { transition: none; }
-            .tremor, .seta svg, .neblina .nuvem, .tela .grao { animation: none; }
+            .tremor, .seta svg, .seta.perto svg, .neblina .nuvem, .tela .grao { animation: none; }
             .fumaca, .fumaca .rolo { animation: none; }
             .acesso, .palco { transition: none; }
             .acesso.negado { animation: none; }
@@ -749,6 +764,55 @@
             });
         }
 
+        // Câmera que acompanha o mouse devagar + setas que aparecem quando o mouse chega perto
+        function iniciarInteracao(cena, quadro) {
+            const setas = [...cena.querySelectorAll('.seta')];
+            const mouseFino = matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+            if (!mouseFino) {
+                // Celular/tablet: não existe "passar o mouse", então as setas aparecem sozinhas
+                const mostrar = () => setas.forEach((b) => b.classList.add('perto'));
+                if (cena.classList.contains('setas')) mostrar();
+                else new MutationObserver((_, obs) => { if (cena.classList.contains('setas')) { mostrar(); obs.disconnect(); } })
+                    .observe(cena, { attributes: true, attributeFilter: ['class'] });
+                return;
+            }
+
+            const ZOOM = reduz ? 1.015 : 1.06;
+            quadro.style.setProperty('--zoom', ZOOM);
+            let mx = 0.5, my = 0.5, dentro = false, cx = 0, cy = 0;
+            document.addEventListener('mousemove', (e) => {
+                mx = e.clientX / innerWidth; my = e.clientY / innerHeight; dentro = true;
+            });
+            document.documentElement.addEventListener('mouseleave', () => { dentro = false; mx = 0.5; my = 0.5; });
+
+            function quadroAQuadro() {
+                // Câmera: anda até ~75% da margem que o zoom dá, sempre suavizada
+                if (!reduz) {
+                    const margemX = (ZOOM - 1) / 2 * quadro.offsetWidth * 0.75;
+                    const margemY = (ZOOM - 1) / 2 * quadro.offsetHeight * 0.75;
+                    const alvoX = -(mx - 0.5) * 2 * margemX, alvoY = -(my - 0.5) * 2 * margemY;
+                    cx += (alvoX - cx) * 0.035;
+                    cy += (alvoY - cy) * 0.035;
+                    quadro.style.setProperty('--cx', cx.toFixed(2) + 'px');
+                    quadro.style.setProperty('--cy', cy.toFixed(2) + 'px');
+                }
+                // Setas: aparecem dentro de um raio e somem um pouco depois de sair dele
+                if (cena.classList.contains('setas')) {
+                    const raio = Math.max(120, innerWidth * 0.1);
+                    const px = mx * innerWidth, py = my * innerHeight;
+                    setas.forEach((b) => {
+                        const r = b.getBoundingClientRect();
+                        const d = Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py);
+                        if (dentro && d < raio) b.classList.add('perto');
+                        else if (!dentro || d > raio * 1.3) b.classList.remove('perto');
+                    });
+                }
+                requestAnimationFrame(quadroAQuadro);
+            }
+            requestAnimationFrame(quadroAQuadro);
+        }
+
         // Versão "PS1" da imagem: resolução reduzida (cerca de 1,7 px de tela por pixel)
         // e cores com leve pontilhado, como os jogos antigos. Sutil de propósito.
         function baixaResolucao(img, larguraNaTela) {
@@ -840,6 +904,7 @@
                 document.body.classList.add('atravessa');
                 requestAnimationFrame(() => requestAnimationFrame(() => cena.classList.add('aberta')));
                 setTimeout(() => cena.classList.add('setas'), reduz ? 0 : 4200);
+                iniciarInteracao(cena, quadro);
                 ambiente.iniciar();
                 if (video) el.play().catch(() => { el.muted = true; el.play(); });
             };
