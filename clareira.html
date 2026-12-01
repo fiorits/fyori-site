@@ -321,17 +321,35 @@
             font-family: 'VT323', 'Courier New', monospace;
             font-size: clamp(16px, 2vw, 30px);
             letter-spacing: 2px;
-            color: #eadcff;
-            text-shadow: -1.5px 0 rgba(255, 60, 170, 0.55), 1.5px 0 rgba(90, 190, 255, 0.45), 0 0 6px rgba(200, 150, 255, 0.4);
+            color: #f6d6f2;
+            text-shadow: -1.5px 0 rgba(255, 60, 170, 0.55), 1.5px 0 rgba(90, 190, 255, 0.4), 0 0 6px rgba(230, 120, 220, 0.45);
             opacity: 0;
             transition: opacity 0.2s steps(2);
         }
         .fita.com-cena .osd { opacity: 0.85; }
         .osd span { position: absolute; }
         .osd .play { top: 5vh; left: 5vw; }
-        .osd .canal { top: 5vh; right: 5vw; }
+        .osd .data { top: 5vh; right: 5vw; }
         .osd .rotulo { bottom: 5vh; left: 5vw; }
         .osd .tempo { bottom: 5vh; right: 5vw; }
+        .fita .legenda {
+            position: absolute; left: 50%; bottom: 15vh;
+            translate: -50% 0;
+            margin: 0;
+            width: max-content; max-width: min(84vw, 680px);
+            padding: 0.1em 0.6em;
+            text-align: center;
+            font-family: 'VT323', 'Courier New', monospace;
+            font-size: clamp(17px, 2.1vw, 30px);
+            letter-spacing: 1px;
+            color: #fff0fb;
+            background: rgba(10, 2, 14, 0.55);
+            text-shadow: -1px 0 rgba(255, 60, 170, 0.5), 1px 0 rgba(90, 190, 255, 0.35);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.25s steps(2);
+        }
+        .fita .legenda.on { opacity: 0.92; }
         .fita .seta.voltar { left: 50%; top: auto; bottom: 5vh; translate: -50% 0; }
         .seta.voltar svg { --dx: 0px; --dy: 4px; }
 
@@ -455,11 +473,11 @@
                     if (!ativo()) return;
                     const t = ctx.currentTime;
                     const src = ctx.createBufferSource(); src.buffer = ruido; src.loop = true;
-                    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 900;
+                    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2200; f.Q.value = 0.6;
                     const gg = ctx.createGain();
                     gg.gain.setValueAtTime(0.0001, t);
-                    gg.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
-                    gg.gain.setValueAtTime(0.35, t + Math.max(0.05, dur - 0.12));
+                    gg.gain.exponentialRampToValueAtTime(0.07, t + 0.04);
+                    gg.gain.setValueAtTime(0.07, t + Math.max(0.06, dur - 0.14));
                     gg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
                     src.connect(f).connect(gg).connect(mestre);
                     src.start(t); src.stop(t + dur + 0.05);
@@ -928,16 +946,49 @@
            com pontilhado, chiado e faixa de "tracking" como uma fita VHS velha. */
         const cenas = (() => {
             const W = 400, H = 225, FPS = 30;
+            // Todas as fitas foram gravadas na mesma madrugada, poucos minutos uma depois da outra
             const CENAS = {
-                1: { canal: 'CH 01', rotulo: 'NÉVOA' },
-                2: { canal: 'CH 02', rotulo: 'CABANA' },
-                3: { canal: 'CH 03', rotulo: 'MAR DO LEVIATÃ' }
+                1: { rotulo: 'BOSQUE DE TODOS OS MEDOS', hora: 3 * 3600 + 12 * 60 + 4 },
+                2: { rotulo: 'CABANA',                   hora: 3 * 3600 + 17 * 60 + 40 },
+                3: { rotulo: 'MAR DO LEVIATÃ',           hora: 3 * 3600 + 33 * 60 + 9 }
             };
             let raiz = null, tela, g, el = {}, voltarBtn;
             let atual = null, estaticaAte = 0, depois = null, inicio = 0, ultimo = 0, rodando = false;
             let mx = 0.5, my = 0.5;
             const dados = {};
             document.addEventListener('mousemove', (e) => { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; });
+
+            /* Legendas que aparecem sozinhas de tempos em tempos (lore) */
+            const LORE = {
+                1: ['[galhos estalando]', '...não saia da trilha...', 'quantos passos até aqui?', '[sussurros indistintos]', 'todos os medos começam pequenos.'],
+                2: ['[rangido de madeira]', 'a porta nunca teve tranca.', '[alguém cantarola lá dentro]', 'a luz pisca quando quer dizer algo.'],
+                3: ['[ondas batendo nas pedras]', 'o faroleiro contava as ondas.', 'nunca responda quando o mar chamar seu nome.', 'a luz não é para os navios.']
+            };
+            let proxLegenda = 0, idxLegenda = 0, fimLegenda = 0, tAnterior = 0;
+            function legenda(texto, dur = 4200) {
+                el.legenda.textContent = texto;
+                el.legenda.classList.add('on');
+                clearTimeout(fimLegenda);
+                fimLegenda = setTimeout(() => el.legenda.classList.remove('on'), dur);
+            }
+            // Posição do mouse em "pixels da fita" (400x225)
+            function naFita(clientX, clientY) {
+                const r = tela.getBoundingClientRect();
+                return [(clientX - r.left) / r.width * W, (clientY - r.top) / r.height * H];
+            }
+
+            /* Código Morse que a janela da cabana pisca de vez em quando: V O L T E */
+            const MORSE = (() => {
+                const u = 0.24, letras = ['...-', '---', '.-..', '-', '.'], seq = [];
+                letras.forEach((l, li) => {
+                    [...l].forEach((c, ci) => {
+                        seq.push([true, c === '.' ? u : 3 * u]);
+                        seq.push([false, ci === l.length - 1 ? (li === letras.length - 1 ? 0 : 3 * u) : u]);
+                    });
+                });
+                const total = seq.reduce((a, [, d]) => a + d, 0);
+                return { seq, total, acesa(tt) { let acc = 0; for (const [on, d] of seq) { acc += d; if (tt < acc) return on; } return false; } };
+            })();
             document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && atual) voltar(); });
 
             const rng = (seed) => { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
@@ -1029,12 +1080,18 @@
                     }
                     if (d < 3) nevoa(tex[d % 2], 62 + d * 26, 96, [3, 6, 10][d], t, [0.6, 0.48, 0.36][d], k[d] + 2);
                     if (d === 0) {   // dois pontos claros que às vezes aparecem lá no fundo... e piscam
-                        const c = t % 23;
+                        const c = t % 23, ex = Math.round(262 + par(4)), ey = 116;
+                        dados[1].olhos = { x: ex + 1.5, y: ey, visivel: c > 14 && c < 18 };
                         if (c > 14 && c < 18 && !(c > 15.6 && c < 15.75)) {
                             g.fillStyle = 'rgba(236, 222, 255, 0.8)';
-                            const ex = Math.round(262 + par(4)), ey = 116;
                             g.fillRect(ex, ey, 1, 1); g.fillRect(ex + 3, ey, 1, 1);
                         }
+                    }
+                    if (d === 1 && (t % 41) > 30 && (t % 41) < 30.12) {   // alguém parado entre as árvores, por um instante
+                        const fx = Math.round(188 + par(7));
+                        g.fillStyle = '#030107';
+                        g.fillRect(fx, 92, 5, 62); g.fillRect(fx - 1, 83, 7, 9);
+                        g.fillRect(fx - 3, 97, 2, 44); g.fillRect(fx + 6, 97, 2, 44);
                     }
                 });
                 nevoa(tex[0], 150, 90, 15, t, 0.55, 30);
@@ -1074,7 +1131,11 @@
                 g.fillRect(cx + 15, 113, 7, 18);
                 // janela: luz amarelada tremendo; de vez em quando algo passa na frente
                 const passa = (t % 19) > 11.6 && (t % 19) < 12.5;
-                const luz = passa ? 0.06 : 0.55 + 0.25 * Math.sin(t * 7.3) * Math.sin(t * 2.1) + Math.random() * 0.12;
+                const fm = (t % 47) - 24;   // a cada 47 s a janela "fala" em Morse
+                let luz = passa ? 0.06 : 0.55 + 0.25 * Math.sin(t * 7.3) * Math.sin(t * 2.1) + Math.random() * 0.12;
+                if (fm >= 0 && fm < MORSE.total) luz = MORSE.acesa(fm) ? 0.95 : 0.03;
+                if (d.apagadaAte && t < d.apagadaAte) luz = 0.02;
+                d.janela = [cx - 18, 145, 9, 8];
                 const brilho = g.createRadialGradient(cx - 14, 149, 0, cx - 14, 149, 26);
                 brilho.addColorStop(0, `rgba(255, 186, 120, ${luz * 0.35})`); brilho.addColorStop(1, 'rgba(255, 186, 120, 0)');
                 g.fillStyle = brilho; g.fillRect(cx - 44, 120, 60, 60);
@@ -1114,8 +1175,12 @@
                 g.putImageData(agua, 0, HZ + 1);
                 // algo enorme rompe a superfície lá longe, devagar, e afunda de novo
                 const ciclo = t % 27;
+                d.criatura = null;
                 if (ciclo > 13 && ciclo < 23) {
                     const f = Math.sin((ciclo - 13) / 10 * Math.PI), lx = 112 + par(6);
+                    d.criatura = { x: lx, y: HZ - 2 };
+                    const vez = Math.floor(t / 27);
+                    if (ciclo > 14 && d.avisou !== vez) { d.avisou = vez; legenda("[algo respira debaixo d'água]"); }
                     g.fillStyle = '#020106';
                     g.beginPath(); g.ellipse(lx, HZ + 3, 26, 8 * f, 0, Math.PI, 0); g.fill();
                     poligono([[lx + 6, HZ + 2 - 6 * f], [lx + 11, HZ - 9 * f], [lx + 13, HZ + 2 - 6 * f]], '#020106');
@@ -1184,6 +1249,8 @@
                     const claro = Math.abs(y - faixa) < 4 ? 18 : 0;
                     for (let x = 0; x < W; x++) {
                         const i = base + x * 4, n = (Math.random() - 0.5) * 16 + claro, b = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 10;
+                        const az = px[i + 2];
+                        px[i] += az * 0.34; px[i + 1] *= 0.94; px[i + 2] = az * 0.96;   // roxo puxado para o rosa
                         for (let k = 0; k < 3; k++) px[i + k] = Math.round((px[i + k] + n + b) / 8) * 8;
                     }
                 }
@@ -1197,7 +1264,7 @@
                     const extra = Math.abs(y - barra) < 10 ? 60 : 0;
                     for (let x = 0; x < W; x++) {
                         const v = Math.random() * 150 + extra, i = (y * W + x) * 4;
-                        px[i] = v * 0.85; px[i + 1] = v * 0.75; px[i + 2] = v; px[i + 3] = 255;
+                        px[i] = v * 0.95; px[i + 1] = v * 0.72; px[i + 2] = v * 0.95; px[i + 3] = 255;
                     }
                 }
                 g.putImageData(img, 0, 0);
@@ -1207,10 +1274,12 @@
                 raiz = document.createElement('div');
                 raiz.className = 'fita';
                 raiz.innerHTML = '<canvas width="' + W + '" height="' + H + '" aria-hidden="true"></canvas>'
-                    + '<div class="osd" aria-hidden="true"><span class="play">▶ PLAY</span><span class="canal"></span><span class="rotulo"></span><span class="tempo"></span></div>';
+                    + '<div class="osd" aria-hidden="true"><span class="play">▶ PLAY</span><span class="data">13 NOV 1997</span><span class="rotulo"></span><span class="tempo"></span></div>'
+                    + '<p class="legenda" aria-live="polite"></p>';
                 tela = raiz.querySelector('canvas');
+                tela.addEventListener('pointerdown', cliqueNaFita);
                 g = tela.getContext('2d', { willReadFrequently: true });
-                ['canal', 'rotulo', 'tempo'].forEach((k) => (el[k] = raiz.querySelector('.' + k)));
+                ['rotulo', 'tempo', 'legenda'].forEach((k) => (el[k] = raiz.querySelector('.' + k)));
                 voltarBtn = document.createElement('button');
                 voltarBtn.type = 'button';
                 voltarBtn.className = 'seta voltar';
@@ -1221,6 +1290,31 @@
                 voltarBtn.addEventListener('click', () => { som.blip(); voltar(); });
                 raiz.appendChild(voltarBtn);
                 document.body.appendChild(raiz);
+            }
+
+            function segredos(t, dt) {
+                if (atual === 1) {
+                    const o = dados[1].olhos;
+                    if (!o || !o.visivel) { dados[1].mira = 0; dados[1].dito = false; return; }
+                    const [x, y] = naFita(mx * innerWidth, my * innerHeight);
+                    if (Math.hypot(x - o.x, y - o.y) < 12) dados[1].mira = (dados[1].mira || 0) + dt;
+                    if (dados[1].mira > 1.2 && !dados[1].dito) { dados[1].dito = true; legenda('eles também vieram pela lamparina.', 5200); }
+                }
+            }
+            function cliqueNaFita(e) {
+                if (!atual || performance.now() < estaticaAte) return;
+                const [x, y] = naFita(e.clientX, e.clientY), t = (performance.now() - inicio) / 1000;
+                if (atual === 2) {
+                    const [jx, jy, jw, jh] = dados[2].janela || [];
+                    if (x > jx - 4 && x < jx + jw + 4 && y > jy - 4 && y < jy + jh + 4) {
+                        dados[2].apagadaAte = t + 2.2;
+                        legenda('a luz nunca foi apagada. só escondida.', 5200);
+                    }
+                } else if (atual === 3) {
+                    const c = dados[3].criatura, fx = dados[3].fx;
+                    if (c && Math.abs(x - c.x) < 30 && y > HZ - 14 && y < HZ + 8) legenda('você também o viu.', 5200);
+                    else if (Math.abs(x - fx) < 13 && y > 52 && y < 170) legenda('o faroleiro nunca desceu.', 5200);
+                }
             }
 
             function quadro(agora) {
@@ -1234,7 +1328,13 @@
                 const t = (agora - inicio) / 1000;
                 DESENHO[atual](t);
                 fita(t);
-                const s = Math.floor(t);
+                segredos(t, Math.max(0, t - tAnterior)); tAnterior = t;
+                if (t > proxLegenda) {
+                    const lista = LORE[atual];
+                    legenda(lista[idxLegenda++ % lista.length]);
+                    proxLegenda = t + 17 + Math.random() * 10;
+                }
+                const s = Math.floor(t) + CENAS[atual].hora;
                 el.tempo.textContent = `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
             }
 
@@ -1249,8 +1349,9 @@
                 raiz.classList.add('on');
                 depois = () => {
                     atual = n;
-                    inicio = performance.now();
-                    el.canal.textContent = CENAS[n].canal;
+                    inicio = performance.now(); tAnterior = 0;
+                    proxLegenda = 6 + Math.random() * 4;
+                    idxLegenda = Math.floor(Math.random() * LORE[n].length);
                     el.rotulo.textContent = CENAS[n].rotulo;
                     raiz.classList.add('com-cena');
                     setTimeout(() => voltarBtn.classList.add('perto'), 600);
@@ -1266,6 +1367,7 @@
                 som.estatica(reduz ? 0.1 : 0.42);
                 raiz.classList.remove('com-cena');
                 voltarBtn.classList.remove('perto');
+                el.legenda.classList.remove('on');
                 somDoMar(false);
                 depois = () => {
                     raiz.classList.remove('on');
